@@ -63,6 +63,9 @@ spec:
             httpGet:
               path: /healthz/
               port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
@@ -70,6 +73,9 @@ spec:
             httpGet:
               path: /healthz/
               port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 30
             periodSeconds: 15
             timeoutSeconds: 5
