@@ -1,12 +1,16 @@
 services:
   db:
-    image: postgres:16-alpine
+    build:
+      context: ./db
+    image: qdev31205/smart-dine-db:latest
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-smartdine}
       POSTGRES_USER: ${POSTGRES_USER:-smartdine}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - smartdine-net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -17,14 +21,15 @@ services:
   web:
     build:
       context: .
+    image: qdev31205/smart-dine-backend:latest
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-smartdine}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}@db:5432/${POSTGRES_DB:-smartdine}}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in the deployment environment}
       DEBUG: ${DEBUG:-False}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080}
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -37,6 +42,8 @@ services:
       - static_data:/app/staticfiles
     expose:
       - "8000"
+    networks:
+      - smartdine-net
     command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=3)"]
@@ -50,6 +57,7 @@ services:
       context: ./frontend/frontend
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    image: qdev31205/smart-dine-frontend:latest
     depends_on:
       web:
         condition: service_healthy
@@ -58,7 +66,18 @@ services:
       - media_data:/var/www/media:ro
     ports:
       - "${APP_PORT:-8080}:80"
+    networks:
+      - smartdine-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     restart: unless-stopped
+
+networks:
+  smartdine-net:
+    driver: bridge
 
 volumes:
   postgres_data:

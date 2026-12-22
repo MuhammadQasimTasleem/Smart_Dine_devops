@@ -15,6 +15,11 @@ export default defineConfig({
   build: {
     outDir: 'build',
   },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: './src/tests/setupTests.js',
+  },
   resolve: {
     alias: {
       '@': '/src',

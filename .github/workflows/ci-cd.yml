@@ -1,0 +1,210 @@
+name: Smart Dine CI/CD Pipeline
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+env:
+  BACKEND_IMAGE: smart-dine-backend
+  FRONTEND_IMAGE: smart-dine-frontend
+  DB_IMAGE: smart-dine-db
+
+jobs:
+  backend-build-test:
+    name: Backend Build & Test (Django + PostgreSQL)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: smartdine_test
+          POSTGRES_USER: smartdine
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartdine -d smartdine_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://smartdine:ci_test_only_password@127.0.0.1:5432/smartdine_test
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-for-production
+      DEBUG: "False"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Django system checks and migration check
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
+      - name: Apply migrations to PostgreSQL service
+        run: python manage.py migrate --noinput
+
+      - name: Collect static files (backend build check)
+        run: python manage.py collectstatic --noinput
+
+      - name: Run backend automated tests
+        run: python manage.py test core accounts menu orders reservations payments admin_panel --verbosity=2
+
+  frontend-build-test:
+    name: Frontend Build & Test (React + Vite)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend/frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend code
+        run: npm run lint
+
+      - name: Run frontend automated tests
+        run: npm test
+
+      - name: Build frontend production bundle
+        env:
+          VITE_API_BASE_URL: /api
+        run: npm run build
+
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/frontend/build
+          retention-days: 3
+
+  docker-build-push:
+    name: Build & Push Docker Images to Docker Hub
+    needs: [backend-build-test, frontend-build-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}:${{ github.sha }}
+
+      - name: Build and push Frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend/frontend
+          file: ./frontend/frontend/Dockerfile
+          build-args: |
+            VITE_API_BASE_URL=/api
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
+
+      - name: Build and push Database image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./db
+          file: ./db/Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DB_IMAGE }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DB_IMAGE }}:${{ github.sha }}
+
+  deploy-kubernetes:
+    name: Deploy to Local Kubernetes (Self-Hosted Runner)
+    needs: [docker-build-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Kubernetes cluster and secret
+        shell: powershell
+        run: |
+          kubectl config current-context
+          kubectl get nodes
+          kubectl get secret smartdine-secrets | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Missing Kubernetes secret 'smartdine-secrets'. Create it locally first before running deploy."
+            exit 1
+          }
+
+      - name: Apply Kubernetes manifests
+        shell: powershell
+        run: |
+          kubectl apply -f k8s/postgres-pvc.yaml
+          kubectl apply -f k8s/postgres-deployment.yaml
+          kubectl apply -f k8s/postgres-service.yaml
+          kubectl apply -f k8s/backend-deployment.yaml
+          kubectl apply -f k8s/backend-service.yaml
+          kubectl apply -f k8s/frontend-deployment.yaml
+          kubectl apply -f k8s/frontend-service.yaml
+
+      - name: Update deployments to newly pushed image tag
+        shell: powershell
+        env:
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          kubectl set image deployment/smartdine-db db="$env:DOCKERHUB_USER/smart-dine-db:$env:IMAGE_TAG"
+          kubectl set image deployment/smartdine-backend web="$env:DOCKERHUB_USER/smart-dine-backend:$env:IMAGE_TAG"
+          kubectl set image deployment/smartdine-frontend frontend="$env:DOCKERHUB_USER/smart-dine-frontend:$env:IMAGE_TAG"
+
+      - name: Wait for rollouts and verify status
+        shell: powershell
+        run: |
+          kubectl rollout status deployment/smartdine-db --timeout=180s
+          kubectl rollout status deployment/smartdine-backend --timeout=180s
+          kubectl rollout status deployment/smartdine-frontend --timeout=180s
+          kubectl get pods -o wide
+          kubectl get svc

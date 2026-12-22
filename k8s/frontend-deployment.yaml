@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smartdine-frontend
+  labels:
+    app: smartdine-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: smartdine-frontend
+  template:
+    metadata:
+      labels:
+        app: smartdine-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: qdev31205/smart-dine-frontend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 80
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /nginx-health
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /nginx-health
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"

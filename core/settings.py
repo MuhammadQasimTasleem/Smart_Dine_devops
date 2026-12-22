@@ -26,7 +26,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STRIPE_SECRET_KEY = os.getenv('STRIPE_SECRET_KEY')
 STRIPE_PUBLISHABLE_KEY = os.getenv('STRIPE_PUBLISHABLE_KEY')
 
-# Frontend URL
+# Frontend URL (keep single source of truth; avoids duplicate definitions)
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
 
 # Email Configuration
@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     'rest_framework',
      'rest_framework.authtoken',
 'corsheaders',
+'core',
 'accounts','menu','orders','reservations','payments',
 'admin_panel',
 ]
@@ -195,15 +196,4 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Email Configuration
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
-EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Smart Dine <noreply@smartdine.com>')
 STRIPE_WEBHOOK_SECRET = os.getenv('STRIPE_WEBHOOK_SECRET', '')
-
-# Frontend URL
-FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:3000')

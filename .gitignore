@@ -97,11 +97,21 @@ celerybeat.pid
 # Environments
 .env
 .venv
+.venv-local/
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
+
+# DevOps lab local artifacts (never commit)
+smartdine-data.json
+selenium_report*
+k8s/secret.yaml
+screenshots/
+backup_original/
+*.docx
+*.pdf
 
 # Spyder project settings
 .spyderproject
